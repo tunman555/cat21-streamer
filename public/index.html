@@ -1,0 +1,167 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>CAT21 Live</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background:#0f1115; color:#e6edf3; margin:0; }
+    header { padding:12px 16px; background:#161b22; position:sticky; top:0; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    #status { font-size: 14px; opacity: 0.9; padding-right: 8px; }
+    #wsurl { font-size: 12px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+    .btn { font: inherit; border: 1px solid #30363d; background:#0d1117; color:#e6edf3; padding:6px 10px; border-radius:8px; cursor:pointer; }
+    .btn:hover { background:#161b22; }
+    .chk { display:inline-flex; align-items:center; gap:6px; font-size:13px; opacity:0.9; }
+    pre { white-space: pre-wrap; word-break: break-word; padding:16px; margin:0; }
+    footer { padding:8px 16px; font-size:12px; opacity:0.7; border-top:1px solid #21262d; }
+  </style>
+</head>
+<body>
+  <header>
+    <div id="status">Connecting…</div>
+    <div id="wsurl"></div>
+    <div style="flex:1"></div>
+    <label class="chk"><input type="checkbox" id="pretty" checked>Pretty JSON</label>
+    <label class="chk"><input type="checkbox" id="autoscroll" checked>Auto-scroll</label>
+    <button class="btn" id="pauseBtn">Pause</button>
+    <button class="btn" id="clearBtn">Clear</button>
+  </header>
+
+  <pre id="log"></pre>
+  <footer>
+    <span id="count">0</span> message(s)
+  </footer>
+
+  <script>
+    const logEl = document.getElementById('log');
+    const statusEl = document.getElementById('status');
+    const wsurlEl = document.getElementById('wsurl');
+    const prettyEl = document.getElementById('pretty');
+    const autoEl = document.getElementById('autoscroll');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const countEl = document.getElementById('count');
+
+    let msgCount = 0;
+    let paused = false;
+    let ws = null;
+    let heartbeat = null;
+    let backoff = 500; // ms, grows to 10s max
+
+    function now() { return new Date().toISOString(); }
+
+    function setStatus(text) { statusEl.textContent = text; }
+
+    function append(msg, isSys=false) {
+      if (paused && !isSys) return;
+      const prefix = isSys ? '[SYS]' : '';
+      logEl.textContent += `[${now()}] ${prefix} ${msg}\n`;
+      // keep last ~2000 lines
+      const lines = logEl.textContent.split('\n');
+      if (lines.length > 2000) logEl.textContent = lines.slice(lines.length - 2000).join('\n');
+      if (autoEl.checked) logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function formatMessage(data) {
+      if (!prettyEl.checked) return String(data);
+      try {
+        const obj = JSON.parse(data);
+        return JSON.stringify(obj, null, 2);
+      } catch {
+        return String(data);
+      }
+    }
+
+    function wsUrlFromLocation() {
+      const params = new URLSearchParams(location.search);
+      const override = params.get('ws');
+      if (override) return override;
+      const base = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+      return base + '/ws/stream';
+    }
+
+    function startHeartbeat() {
+      stopHeartbeat();
+      heartbeat = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send('ping'); } catch {}
+        }
+      }, 20000);
+    }
+    function stopHeartbeat() { if (heartbeat) { clearInterval(heartbeat); heartbeat = null; } }
+
+    function connect() {
+      const url = wsUrlFromLocation();
+      wsurlEl.textContent = url;
+      append(`Connecting to ${url}`, true);
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        append(`Constructor error: ${e}`, true);
+        scheduleReconnect();
+        return;
+      }
+
+      ws.onopen = () => {
+        setStatus('Connected');
+        append('WebSocket open', true);
+        backoff = 500; // reset backoff
+        startHeartbeat();
+      };
+
+      ws.onmessage = (evt) => {
+        const formatted = formatMessage(evt.data);
+        append(formatted);
+        msgCount++;
+        countEl.textContent = msgCount;
+      };
+
+      ws.onerror = (e) => {
+        setStatus('Error');
+        append('WebSocket error (see console)', true);
+        console.error(e);
+      };
+
+      ws.onclose = (e) => {
+        stopHeartbeat();
+        setStatus(`Disconnected (code ${e.code})`);
+        append(`WebSocket closed (code ${e.code})`, true);
+        scheduleReconnect();
+      };
+    }
+
+    function scheduleReconnect() {
+      // exponential backoff up to 10s
+      const wait = Math.min(backoff, 10000);
+      append(`Reconnecting in ${Math.round(wait/1000)}s…`, true);
+      setTimeout(connect, wait);
+      backoff = Math.min(backoff * 2, 10000);
+    }
+
+    // Controls
+    pauseBtn.onclick = () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      append(paused ? 'Paused display' : 'Resumed display', true);
+    };
+    clearBtn.onclick = () => {
+      logEl.textContent = '';
+      msgCount = 0;
+      countEl.textContent = '0';
+      append('Cleared log', true);
+    };
+
+    // Start
+    setStatus('Connecting…');
+    connect();
+
+    // Optional: reconnect when tab returns to foreground (useful after sleep)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && (!ws || ws.readyState !== WebSocket.OPEN)) {
+        append('Tab visible; forcing reconnect', true);
+        try { ws && ws.close(); } catch {}
+      }
+    });
+  </script>
+</body>
+</html>

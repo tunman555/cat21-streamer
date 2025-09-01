@@ -1,0 +1,27 @@
+# OS/editor
+.DS_Store
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+*.egg-info/
+.mypy_cache/
+.pytest_cache/
+.coverage
+
+# App secrets & local config
+.env
+*.local.json
+
+# Logs & generated
+*.log
+*.sqlite3
+
+# Node stuff (if you add a frontend)
+node_modules/
+dist/
